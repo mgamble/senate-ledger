@@ -1,2 +1,4 @@
-def main() -> None:
-    print("Hello from senate-ledger!")
+from senate_ledger.cli import main
+
+
+__all__ = ["main"]

@@ -1,0 +1,263 @@
+import os
+from datetime import datetime
+from pathlib import Path
+from typing import Iterable
+from uuid import UUID
+
+from cyclopts import App
+
+from senate_ledger.domain import SenateLedger, Senator
+
+
+DEFAULT_DATABASE = Path(os.environ.get("SENATE_LEDGER_DB", "senate-ledger.sqlite"))
+
+app = App(
+    name="senate-ledger",
+    help="Manage the Einstein Senate's event-sourced ledger.",
+    version="0.1.0",
+)
+senator_app = app.command(App(name="senator", help="Manage senators."))
+alternate_app = app.command(App(name="alternate", help="Manage alternates."))
+meeting_app = app.command(App(name="meeting", help="Manage meetings."))
+
+
+def _ledger(database: Path) -> SenateLedger:
+    return SenateLedger(
+        env={
+            "PERSISTENCE_MODULE": "eventsourcing.sqlite",
+            "SQLITE_DBNAME": str(database),
+        }
+    )
+
+
+def _format_datetime(value: datetime) -> str:
+    return value.isoformat(sep=" ", timespec="minutes")
+
+
+def _print_table(headers: tuple[str, ...], rows: Iterable[tuple[object, ...]]) -> None:
+    values = [[str(value) for value in row] for row in rows]
+    if not values:
+        print("No records found.")
+        return
+
+    widths = [
+        max(len(header), *(len(row[index]) for row in values))
+        for index, header in enumerate(headers)
+    ]
+    print(
+        "  ".join(header.ljust(widths[index]) for index, header in enumerate(headers))
+    )
+    print("  ".join("-" * width for width in widths))
+    for row in values:
+        print(
+            "  ".join(value.ljust(widths[index]) for index, value in enumerate(row))
+        )
+
+
+@senator_app.command
+def add(
+    name: str,
+    *,
+    email: str,
+    voting_unit: str,
+    member_type: str,
+    position: str,
+    term_start: datetime,
+    term_end: datetime,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Add a senator and print the new senator ID."""
+    with _ledger(database) as ledger:
+        senator_id = ledger.add_senator(
+            name,
+            email,
+            voting_unit,
+            member_type,
+            position,
+            term_start,
+            term_end,
+        )
+    print(senator_id)
+
+
+@senator_app.command(name="list")
+def list_senators(*, database: Path = DEFAULT_DATABASE) -> None:
+    """List all senators."""
+    with _ledger(database) as ledger:
+        senators = ledger.senators()
+    _print_senators(senators)
+
+
+@senator_app.command
+def end(
+    senator_id: UUID,
+    *,
+    reason: str,
+    date: datetime | None = None,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """End a senator's service."""
+    with _ledger(database) as ledger:
+        ledger.end_senator(senator_id, reason, date)
+    print(f"Ended service for {senator_id}.")
+
+
+@senator_app.command
+def standing(
+    *,
+    date: datetime | None = None,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """List senators in good standing on a date."""
+    with _ledger(database) as ledger:
+        senators = ledger.senators_in_good_standing(date)
+    _print_senators(senators)
+
+
+@senator_app.command
+def fallen(
+    *,
+    date: datetime | None = None,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """List senators whose terms should be ended because of absences."""
+    with _ledger(database) as ledger:
+        senators = ledger.senators_fallen_out_of_good_standing(date)
+    _print_senators(senators)
+
+
+def _print_senators(senators: Iterable[Senator]) -> None:
+    _print_table(
+        ("ID", "NAME", "UNIT", "TYPE", "TERM END", "ABSENCES"),
+        (
+            (
+                senator.id,
+                senator.name,
+                senator.voting_unit,
+                senator.member_type,
+                senator.term_end.date(),
+                len(senator.meeting_absences),
+            )
+            for senator in senators
+        ),
+    )
+
+
+@alternate_app.command(name="add")
+def add_alternate(
+    name: str,
+    *,
+    email: str,
+    voting_unit: str,
+    term_start: datetime,
+    term_end: datetime,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Add an alternate and print the new alternate ID."""
+    with _ledger(database) as ledger:
+        alternate_id = ledger.add_alternate(
+            name, email, voting_unit, term_start, term_end
+        )
+    print(alternate_id)
+
+
+@alternate_app.command(name="list")
+def list_alternates(*, database: Path = DEFAULT_DATABASE) -> None:
+    """List all alternates."""
+    with _ledger(database) as ledger:
+        alternates = ledger.alternates()
+    _print_table(
+        ("ID", "NAME", "UNIT", "TERM START", "TERM END"),
+        (
+            (
+                alternate.id,
+                alternate.name,
+                alternate.voting_unit,
+                alternate.term_start.date(),
+                alternate.term_end.date(),
+            )
+            for alternate in alternates
+        ),
+    )
+
+
+@meeting_app.command
+def schedule(
+    date: datetime,
+    *,
+    meeting_type: str = "regular",
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Schedule a meeting and print the new meeting ID."""
+    with _ledger(database) as ledger:
+        meeting_id = ledger.schedule_meeting(date, meeting_type)
+    print(meeting_id)
+
+
+@meeting_app.command(name="list")
+def list_meetings(*, database: Path = DEFAULT_DATABASE) -> None:
+    """List all meetings."""
+    with _ledger(database) as ledger:
+        meetings = ledger.meetings()
+    _print_table(
+        ("ID", "DATE", "TYPE", "PRESENT", "ALTERNATES", "ADJOURNED"),
+        (
+            (
+                meeting.id,
+                _format_datetime(meeting.date),
+                meeting.type,
+                len(meeting.present),
+                len(meeting.alternates),
+                "yes" if meeting.adjourned else "no",
+            )
+            for meeting in meetings
+        ),
+    )
+
+
+@meeting_app.command
+def attendance(
+    meeting_id: UUID,
+    *senator_ids: UUID,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Record the senators present at a meeting."""
+    with _ledger(database) as ledger:
+        senators = []
+        for senator_id in senator_ids:
+            senator = ledger.repository.get(senator_id)
+            if not isinstance(senator, Senator):
+                raise ValueError(f"{senator_id} is not a senator")
+            senators.append(senator)
+        ledger.register_attendance(meeting_id, senators)
+    print(f"Recorded {len(senator_ids)} present senator(s) for {meeting_id}.")
+
+
+@meeting_app.command
+def seat_alternate(
+    meeting_id: UUID,
+    senator_id: UUID,
+    alternate_id: UUID,
+    *,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Seat an alternate for a senator at a meeting."""
+    with _ledger(database) as ledger:
+        ledger.seat_alternate(meeting_id, senator_id, alternate_id)
+    print(f"Seated alternate {alternate_id} for senator {senator_id}.")
+
+
+@app.command
+def quorum(
+    *,
+    date: datetime | None = None,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Print the quorum requirement on a date."""
+    with _ledger(database) as ledger:
+        required = ledger.determine_quorum(date)
+    print(required)
+
+
+def main() -> None:
+    app()
