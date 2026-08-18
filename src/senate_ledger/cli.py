@@ -6,7 +6,7 @@ from uuid import UUID
 
 from cyclopts import App
 
-from senate_ledger.domain import SenateLedger, Senator
+from senate_ledger.domain import Alternate, SenateLedger, Senator
 
 
 DEFAULT_DATABASE = Path(os.environ.get("SENATE_LEDGER_DB", "senate-ledger.sqlite"))
@@ -218,19 +218,19 @@ def list_meetings(*, database: Path = DEFAULT_DATABASE) -> None:
 @meeting_app.command
 def attendance(
     meeting_id: UUID,
-    *senator_ids: UUID,
+    *member_ids: UUID,
     database: Path = DEFAULT_DATABASE,
 ) -> None:
-    """Record the senators present at a meeting."""
+    """Record the senators and seated alternates present at a meeting."""
     with _ledger(database) as ledger:
-        senators = []
-        for senator_id in senator_ids:
-            senator = ledger.repository.get(senator_id)
-            if not isinstance(senator, Senator):
-                raise ValueError(f"{senator_id} is not a senator")
-            senators.append(senator)
-        ledger.register_attendance(meeting_id, senators)
-    print(f"Recorded {len(senator_ids)} present senator(s) for {meeting_id}.")
+        members = []
+        for member_id in member_ids:
+            member = ledger.repository.get(member_id)
+            if not isinstance(member, (Senator, Alternate)):
+                raise ValueError(f"{member_id} is not a senator or alternate")
+            members.append(member)
+        ledger.register_attendance(meeting_id, members)
+    print(f"Recorded {len(member_ids)} present member(s) for {meeting_id}.")
 
 
 @meeting_app.command

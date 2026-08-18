@@ -69,6 +69,26 @@ class SenateLedgerTestCase(TestCase):
         with self.assertRaises(ValueError):
             self.app.seat_alternate(meeting_id, senator_id, alternate_id)
 
+    def test_present_seated_alternate_prevents_senator_absence(self) -> None:
+        senator_id = self.add_senator("Ada")
+        alternate_id = self.app.add_alternate(
+            "Grace",
+            "grace@example.org",
+            "faculty",
+            self.term_start,
+            self.term_end,
+        )
+        meeting_id = self.app.schedule_meeting(datetime(2026, 8, 17))
+        self.app.seat_alternate(meeting_id, senator_id, alternate_id)
+        alternate = self.app.repository.get(alternate_id)
+
+        self.app.register_attendance(meeting_id, [alternate])
+
+        senator = self.app.repository.get(senator_id)
+        meeting = self.app.repository.get(meeting_id)
+        self.assertEqual(senator.meeting_absences, [])
+        self.assertIn(alternate_id, meeting.present)
+
     def test_regular_meeting_absences_are_persisted_and_can_be_cleared(self) -> None:
         present_id = self.add_senator("Ada")
         absent_id = self.add_senator("Grace")

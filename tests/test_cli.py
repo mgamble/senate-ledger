@@ -62,7 +62,7 @@ class SenateLedgerCliTestCase(TestCase):
             "meeting", "attendance", str(meeting_id), str(senator_id)
         )
 
-        self.assertIn("Recorded 1 present senator", output)
+        self.assertIn("Recorded 1 present member", output)
         meetings = self.run_cli("meeting", "list")
         self.assertIn(str(meeting_id), meetings)
         self.assertIn("regular", meetings)

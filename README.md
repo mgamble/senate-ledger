@@ -32,8 +32,11 @@ Schedule a meeting and record attendance using the IDs printed by the CLI:
 
 ```console
 uv run senate-ledger meeting schedule 2026-09-01
-uv run senate-ledger meeting attendance MEETING_ID SENATOR_ID [SENATOR_ID ...]
+uv run senate-ledger meeting attendance MEETING_ID MEMBER_ID [MEMBER_ID ...]
 ```
+
+`MEMBER_ID` may identify a senator or a seated alternate. A present seated
+alternate prevents the represented senator from being charged an absence.
 
 Other useful commands include:
 

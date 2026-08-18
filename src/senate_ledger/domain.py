@@ -217,16 +217,23 @@ class SenateLedger(Application):
         meeting.seat_alternate(senator.id, alternate.id)
         self.save(meeting)
 
-    def register_attendance(self, meeting_id: UUID, present: list[Senator]) -> None:
+    def register_attendance(
+        self, meeting_id: UUID, present: list[Senator | Alternate]
+    ) -> None:
         meeting = self.repository.get(meeting_id)
         assert isinstance(meeting, Meeting)
-        meeting.record_attendance([senator.id for senator in present])
+        meeting.record_attendance([member.id for member in present])
 
         if meeting.type != "regular":
             self.save(meeting)
             return
 
         all_present = set(meeting.present)
+        all_present.update(
+            senator_id
+            for senator_id, alternate_id in meeting.alternates.items()
+            if alternate_id in all_present
+        )
         modified = []
         for senator in self.senators():
             if senator.id in all_present:
