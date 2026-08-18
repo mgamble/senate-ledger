@@ -6,6 +6,7 @@ from uuid import UUID
 
 from cyclopts import App
 
+from senate_ledger.attendance import normalize_email, read_attendance_emails
 from senate_ledger.domain import Alternate, SenateLedger, Senator
 
 
@@ -218,19 +219,55 @@ def list_meetings(*, database: Path = DEFAULT_DATABASE) -> None:
 @meeting_app.command
 def attendance(
     meeting_id: UUID,
-    *member_ids: UUID,
+    attendance_file: Path | None = None,
+    *,
+    email: list[str] | None = None,
     database: Path = DEFAULT_DATABASE,
 ) -> None:
-    """Record the senators and seated alternates present at a meeting."""
+    """Record attendance from an XLSX file, individual emails, or both."""
+    if attendance_file is None and not email:
+        raise ValueError("Provide an attendance file or at least one --email")
+
+    attendance_emails = (
+        read_attendance_emails(attendance_file)
+        if attendance_file is not None
+        else set()
+    )
+    attendance_emails.update(
+        normalized
+        for value in email or []
+        if (normalized := normalize_email(value))
+    )
     with _ledger(database) as ledger:
-        members = []
-        for member_id in member_ids:
-            member = ledger.repository.get(member_id)
-            if not isinstance(member, (Senator, Alternate)):
-                raise ValueError(f"{member_id} is not a senator or alternate")
-            members.append(member)
+        roster_by_email: dict[str, list[Senator | Alternate]] = {}
+        for member in [*ledger.senators(), *ledger.alternates()]:
+            email = normalize_email(member.email)
+            if email:
+                roster_by_email.setdefault(email, []).append(member)
+
+        ambiguous = sorted(
+            email
+            for email in attendance_emails
+            if len(roster_by_email.get(email, [])) > 1
+        )
+        if ambiguous:
+            raise ValueError(
+                "Attendance emails match multiple roster members: "
+                + ", ".join(ambiguous)
+            )
+
+        members = [
+            roster_by_email[email][0]
+            for email in sorted(attendance_emails)
+            if email in roster_by_email
+        ]
+        unmatched = sorted(attendance_emails - roster_by_email.keys())
         ledger.register_attendance(meeting_id, members)
-    print(f"Recorded {len(member_ids)} present member(s) for {meeting_id}.")
+    print(f"Recorded {len(members)} present member(s) for {meeting_id}.")
+    if unmatched:
+        print(f"Unmatched email(s) ({len(unmatched)}):")
+        for email in unmatched:
+            print(f"  {email}")
 
 
 @meeting_app.command

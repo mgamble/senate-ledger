@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 dependencies = [
     "cyclopts>=4.22.5",
     "eventsourcing>=9.5.4",
+    "openpyxl>=3.1.5",
     "textual>=8.2.8",
 ]
 

@@ -28,15 +28,25 @@ uv run senate-ledger senator add "Ada Lovelace" \
 uv run senate-ledger senator list
 ```
 
-Schedule a meeting and record attendance using the IDs printed by the CLI:
+Schedule a meeting and record attendance using an Excel response file containing
+an `Email` column:
 
 ```console
 uv run senate-ledger meeting schedule 2026-09-01
-uv run senate-ledger meeting attendance MEETING_ID MEMBER_ID [MEMBER_ID ...]
+uv run senate-ledger meeting attendance MEETING_ID ATTENDANCE_FILE.xlsx
 ```
 
-`MEMBER_ID` may identify a senator or a seated alternate. A present seated
-alternate prevents the represented senator from being charged an absence.
+Individual addresses can be supplied instead of, or in addition to, a workbook:
+
+```console
+uv run senate-ledger meeting attendance MEETING_ID \
+  --email senator@example.org \
+  --email alternate@example.org
+```
+
+Email matching ignores capitalization and surrounding whitespace. Unmatched
+addresses are reported after the import. A present seated alternate prevents the
+represented senator from being charged an absence.
 
 Other useful commands include:
 
