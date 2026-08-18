@@ -104,6 +104,78 @@ def end(
 
 
 @senator_app.command
+def update(
+    senator_id: UUID,
+    *,
+    reason: str,
+    name: str | None = None,
+    email: str | None = None,
+    voting_unit: str | None = None,
+    member_type: str | None = None,
+    position: str | None = None,
+    term_start: datetime | None = None,
+    term_end: datetime | None = None,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Correct senator details while preserving the event history."""
+    with _ledger(database) as ledger:
+        ledger.correct_senator(
+            senator_id,
+            reason,
+            name,
+            email,
+            voting_unit,
+            member_type,
+            position,
+            term_start,
+            term_end,
+        )
+    print(f"Corrected senator {senator_id}.")
+
+
+@senator_app.command
+def reinstate(
+    senator_id: UUID,
+    *,
+    term_end: datetime,
+    reason: str,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Reverse an erroneous term ending."""
+    with _ledger(database) as ledger:
+        ledger.reinstate_senator(senator_id, term_end, reason)
+    print(f"Reinstated senator {senator_id}.")
+
+
+@senator_app.command(name="excuse-absence")
+def excuse_absence(
+    senator_id: UUID,
+    meeting_id: UUID,
+    *,
+    reason: str,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Grant an excused absence for a regular meeting."""
+    with _ledger(database) as ledger:
+        ledger.excuse_absence(senator_id, meeting_id, reason)
+    print(f"Excused senator {senator_id} from meeting {meeting_id}.")
+
+
+@senator_app.command(name="revoke-excuse")
+def revoke_excuse(
+    senator_id: UUID,
+    meeting_id: UUID,
+    *,
+    reason: str,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Revoke an excused absence granted in error."""
+    with _ledger(database) as ledger:
+        ledger.revoke_excused_absence(senator_id, meeting_id, reason)
+    print(f"Revoked the excuse for senator {senator_id} at meeting {meeting_id}.")
+
+
+@senator_app.command
 def standing(
     *,
     date: datetime | None = None,
@@ -129,7 +201,7 @@ def fallen(
 
 def _print_senators(senators: Iterable[Senator]) -> None:
     _print_table(
-        ("ID", "NAME", "UNIT", "TYPE", "TERM END", "ABSENCES"),
+        ("ID", "NAME", "UNIT", "TYPE", "TERM END", "ABSENCES", "EXCUSED"),
         (
             (
                 senator.id,
@@ -138,6 +210,7 @@ def _print_senators(senators: Iterable[Senator]) -> None:
                 senator.member_type,
                 senator.term_end.date(),
                 len(senator.meeting_absences),
+                len(senator.excused_absences),
             )
             for senator in senators
         ),
@@ -182,6 +255,32 @@ def list_alternates(*, database: Path = DEFAULT_DATABASE) -> None:
     )
 
 
+@alternate_app.command(name="update")
+def update_alternate(
+    alternate_id: UUID,
+    *,
+    reason: str,
+    name: str | None = None,
+    email: str | None = None,
+    voting_unit: str | None = None,
+    term_start: datetime | None = None,
+    term_end: datetime | None = None,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Correct alternate details while preserving the event history."""
+    with _ledger(database) as ledger:
+        ledger.correct_alternate(
+            alternate_id,
+            reason,
+            name,
+            email,
+            voting_unit,
+            term_start,
+            term_end,
+        )
+    print(f"Corrected alternate {alternate_id}.")
+
+
 @meeting_app.command
 def schedule(
     date: datetime,
@@ -222,6 +321,7 @@ def attendance(
     attendance_file: Path | None = None,
     *,
     email: list[str] | None = None,
+    reason: str | None = None,
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Record attendance from an XLSX file, individual emails, or both."""
@@ -262,7 +362,12 @@ def attendance(
             if email in roster_by_email
         ]
         unmatched = sorted(attendance_emails - roster_by_email.keys())
-        ledger.register_attendance(meeting_id, members)
+        correction_reason = reason or (
+            f"Imported attendance from {attendance_file.name}"
+            if attendance_file is not None
+            else "Recorded attendance from individual emails"
+        )
+        ledger.register_attendance(meeting_id, members, correction_reason)
     print(f"Recorded {len(members)} present member(s) for {meeting_id}.")
     if unmatched:
         print(f"Unmatched email(s) ({len(unmatched)}):")
@@ -282,6 +387,48 @@ def seat_alternate(
     with _ledger(database) as ledger:
         ledger.seat_alternate(meeting_id, senator_id, alternate_id)
     print(f"Seated alternate {alternate_id} for senator {senator_id}.")
+
+
+@meeting_app.command
+def unseat_alternate(
+    meeting_id: UUID,
+    senator_id: UUID,
+    *,
+    reason: str,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Remove an alternate assignment entered in error."""
+    with _ledger(database) as ledger:
+        ledger.unseat_alternate(meeting_id, senator_id, reason)
+    print(f"Removed the alternate assignment for senator {senator_id}.")
+
+
+@meeting_app.command
+def reschedule(
+    meeting_id: UUID,
+    date: datetime,
+    *,
+    reason: str,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Correct a meeting's scheduled date."""
+    with _ledger(database) as ledger:
+        ledger.reschedule_meeting(meeting_id, date, reason)
+    print(f"Rescheduled meeting {meeting_id} to {_format_datetime(date)}.")
+
+
+@meeting_app.command(name="set-type")
+def set_meeting_type(
+    meeting_id: UUID,
+    meeting_type: str,
+    *,
+    reason: str,
+    database: Path = DEFAULT_DATABASE,
+) -> None:
+    """Correct a meeting's type."""
+    with _ledger(database) as ledger:
+        ledger.correct_meeting_type(meeting_id, meeting_type, reason)
+    print(f"Changed meeting {meeting_id} to type {meeting_type}.")
 
 
 @app.command

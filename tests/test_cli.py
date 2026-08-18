@@ -1,4 +1,5 @@
 from contextlib import redirect_stdout
+from datetime import datetime
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,8 +8,8 @@ from uuid import UUID
 
 from openpyxl import Workbook
 
-from senate_ledger.attendance import read_attendance_emails
 from senate_ledger.cli import app
+from senate_ledger.domain import SenateLedger
 
 
 class SenateLedgerCliTestCase(TestCase):
@@ -57,6 +58,14 @@ class SenateLedgerCliTestCase(TestCase):
         workbook.save(path)
         workbook.close()
         return path
+
+    def ledger(self) -> SenateLedger:
+        return SenateLedger(
+            env={
+                "PERSISTENCE_MODULE": "eventsourcing.sqlite",
+                "SQLITE_DBNAME": str(self.database),
+            }
+        )
 
     def test_senator_commands_share_a_persistent_database(self) -> None:
         senator_id = self.add_senator()
@@ -137,13 +146,86 @@ class SenateLedgerCliTestCase(TestCase):
 
         self.assertIn("Recorded 2 present member", output)
 
-    def test_reads_the_example_attendance_workbook(self) -> None:
-        example = Path(__file__).parent.parent / "2026-07-01 Senate Attendance(1-85).xlsx"
+    def test_correction_and_excused_absence_commands(self) -> None:
+        senator_id = self.add_senator()
+        meeting_id = UUID(
+            self.run_cli("meeting", "schedule", "2026-08-17").strip()
+        )
+        self.run_cli(
+            "meeting",
+            "attendance",
+            str(meeting_id),
+            "--email",
+            "guest@example.org",
+        )
 
-        emails = read_attendance_emails(example)
+        self.run_cli(
+            "senator",
+            "update",
+            str(senator_id),
+            "--email",
+            "ada.lovelace@example.org",
+            "--reason",
+            "Corrected email",
+        )
+        self.run_cli(
+            "senator",
+            "excuse-absence",
+            str(senator_id),
+            str(meeting_id),
+            "--reason",
+            "Approved leave",
+        )
 
-        self.assertIn("ppatil@montefiore.org", emails)
-        self.assertIn("mbartels@montefiore.org", emails)
+        with self.ledger() as ledger:
+            senator = ledger.repository.get(senator_id)
+            self.assertEqual(senator.email, "ada.lovelace@example.org")
+            self.assertEqual(senator.meeting_absences, [])
+            self.assertEqual(
+                senator.excused_absences[meeting_id], "Approved leave"
+            )
+
+        self.run_cli(
+            "senator",
+            "revoke-excuse",
+            str(senator_id),
+            str(meeting_id),
+            "--reason",
+            "Granted in error",
+        )
+        with self.ledger() as ledger:
+            senator = ledger.repository.get(senator_id)
+            self.assertEqual(senator.meeting_absences, [meeting_id])
+
+    def test_meeting_correction_commands(self) -> None:
+        senator_id = self.add_senator()
+        meeting_id = UUID(
+            self.run_cli("meeting", "schedule", "2026-08-17").strip()
+        )
+
+        self.run_cli(
+            "meeting",
+            "reschedule",
+            str(meeting_id),
+            "2026-08-18",
+            "--reason",
+            "Corrected date",
+        )
+        self.run_cli(
+            "meeting",
+            "set-type",
+            str(meeting_id),
+            "special",
+            "--reason",
+            "Corrected meeting type",
+        )
+
+        with self.ledger() as ledger:
+            meeting = ledger.repository.get(meeting_id)
+            senator = ledger.repository.get(senator_id)
+            self.assertEqual(meeting.date, datetime(2026, 8, 18))
+            self.assertEqual(meeting.type, "special")
+            self.assertEqual(senator.meeting_absences, [])
 
     def test_quorum_command_prints_the_requirement(self) -> None:
         self.add_senator()

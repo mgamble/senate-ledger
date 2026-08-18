@@ -30,12 +30,45 @@ class Senator(Aggregate):
         self.term_start = term_start
         self.term_end = term_end
         self.meeting_absences: list[UUID] = []
+        self.excused_absences: dict[UUID, str] = {}
         self.end_reason: Optional[str] = None
 
     @event("TermEnded")
     def end_service(self, reason: str, date: datetime) -> None:
         self.term_end = date
         self.end_reason = reason
+
+    @event("SenatorDetailsCorrected")
+    def correct_details(
+        self,
+        reason: str,
+        name: Optional[str] = None,
+        email: Optional[str] = None,
+        voting_unit: Optional[str] = None,
+        member_type: Optional[str] = None,
+        position: Optional[str] = None,
+        term_start: Optional[datetime] = None,
+        term_end: Optional[datetime] = None,
+    ) -> None:
+        if name is not None:
+            self.name = name
+        if email is not None:
+            self.email = email
+        if voting_unit is not None:
+            self.voting_unit = voting_unit
+        if member_type is not None:
+            self.member_type = member_type
+        if position is not None:
+            self.position = position
+        if term_start is not None:
+            self.term_start = term_start
+        if term_end is not None:
+            self.term_end = term_end
+
+    @event("SenatorServiceReinstated")
+    def reinstate_service(self, term_end: datetime, reason: str) -> None:
+        self.term_end = term_end
+        self.end_reason = None
 
     @event("AbsenceRecorded")
     def record_absence(self, meeting_id: UUID) -> None:
@@ -46,6 +79,16 @@ class Senator(Aggregate):
     def clear_absence(self, meeting_id: UUID) -> None:
         if meeting_id in self.meeting_absences:
             self.meeting_absences.remove(meeting_id)
+
+    @event("AbsenceExcused")
+    def excuse_absence(self, meeting_id: UUID, reason: str) -> None:
+        self.excused_absences[meeting_id] = reason
+        if meeting_id in self.meeting_absences:
+            self.meeting_absences.remove(meeting_id)
+
+    @event("AbsenceExcuseRevoked")
+    def revoke_excused_absence(self, meeting_id: UUID, reason: str) -> None:
+        self.excused_absences.pop(meeting_id, None)
 
 
 class Alternate(Aggregate):
@@ -63,6 +106,27 @@ class Alternate(Aggregate):
         self.voting_unit = voting_unit
         self.term_start = term_start
         self.term_end = term_end
+
+    @event("AlternateDetailsCorrected")
+    def correct_details(
+        self,
+        reason: str,
+        name: Optional[str] = None,
+        email: Optional[str] = None,
+        voting_unit: Optional[str] = None,
+        term_start: Optional[datetime] = None,
+        term_end: Optional[datetime] = None,
+    ) -> None:
+        if name is not None:
+            self.name = name
+        if email is not None:
+            self.email = email
+        if voting_unit is not None:
+            self.voting_unit = voting_unit
+        if term_start is not None:
+            self.term_start = term_start
+        if term_end is not None:
+            self.term_end = term_end
 
 
 class Meeting(Aggregate):
@@ -82,6 +146,10 @@ class Meeting(Aggregate):
     ) -> None:
         self.alternates[senator_id] = alternate_id
 
+    @event("AlternateUnseated")
+    def unseat_alternate(self, senator_id: UUID, reason: str) -> None:
+        self.alternates.pop(senator_id, None)
+
     @event("AttendanceRecorded")
     def record_attendance(
         self,
@@ -90,6 +158,18 @@ class Meeting(Aggregate):
         for senator_id in senators:
             if senator_id not in self.present:
                 self.present.append(senator_id)
+
+    @event("AttendanceReplaced")
+    def replace_attendance(self, member_ids: list[UUID], reason: str) -> None:
+        self.present = list(dict.fromkeys(member_ids))
+
+    @event("MeetingRescheduled")
+    def reschedule(self, date: datetime, reason: str) -> None:
+        self.date = date
+
+    @event("MeetingTypeCorrected")
+    def correct_type(self, meeting_type: str, reason: str) -> None:
+        self.type = meeting_type
 
     @event("MeetingAdjourned")
     def adjourn(self) -> None:
@@ -158,9 +238,60 @@ class SenateLedger(Application):
     def end_senator(
         self, id: UUID, reason: str, date: Optional[datetime] = None
     ) -> None:
+        self._require_reason(reason)
         senator = self.repository.get(id)
         assert isinstance(senator, Senator)
         senator.end_service(reason, date or datetime.now())
+        self.save(senator)
+
+    def correct_senator(
+        self,
+        senator_id: UUID,
+        reason: str,
+        name: Optional[str] = None,
+        email: Optional[str] = None,
+        voting_unit: Optional[str] = None,
+        member_type: Optional[str] = None,
+        position: Optional[str] = None,
+        term_start: Optional[datetime] = None,
+        term_end: Optional[datetime] = None,
+    ) -> None:
+        self._require_reason(reason)
+        changes = (name, email, voting_unit, member_type, position, term_start, term_end)
+        if all(value is None for value in changes):
+            raise ValueError("Provide at least one senator detail to correct")
+
+        senator = self.repository.get(senator_id)
+        assert isinstance(senator, Senator)
+        corrected_start = term_start if term_start is not None else senator.term_start
+        corrected_end = term_end if term_end is not None else senator.term_end
+        if corrected_start > corrected_end:
+            raise ValueError("A senator's term start cannot be after the term end")
+        senator.correct_details(
+            reason,
+            name,
+            email,
+            voting_unit,
+            member_type,
+            position,
+            term_start,
+            term_end,
+        )
+        for meeting in self.meetings():
+            self._reconcile_senator_absence(meeting, senator)
+        self.save(senator)
+
+    def reinstate_senator(
+        self, senator_id: UUID, term_end: datetime, reason: str
+    ) -> None:
+        self._require_reason(reason)
+        senator = self.repository.get(senator_id)
+        assert isinstance(senator, Senator)
+        if term_end < senator.term_start:
+            raise ValueError("A senator's term end cannot precede the term start")
+        senator.reinstate_service(term_end, reason)
+        for meeting in self.meetings():
+            self._reconcile_senator_absence(meeting, senator)
         self.save(senator)
 
     def add_alternate(
@@ -175,6 +306,32 @@ class SenateLedger(Application):
         log_entry = self.alternate_log.trigger_event(alternate_id=alternate.id)
         self.save(alternate, log_entry)
         return alternate.id
+
+    def correct_alternate(
+        self,
+        alternate_id: UUID,
+        reason: str,
+        name: Optional[str] = None,
+        email: Optional[str] = None,
+        voting_unit: Optional[str] = None,
+        term_start: Optional[datetime] = None,
+        term_end: Optional[datetime] = None,
+    ) -> None:
+        self._require_reason(reason)
+        changes = (name, email, voting_unit, term_start, term_end)
+        if all(value is None for value in changes):
+            raise ValueError("Provide at least one alternate detail to correct")
+
+        alternate = self.repository.get(alternate_id)
+        assert isinstance(alternate, Alternate)
+        corrected_start = term_start if term_start is not None else alternate.term_start
+        corrected_end = term_end if term_end is not None else alternate.term_end
+        if corrected_start > corrected_end:
+            raise ValueError("An alternate's term start cannot be after the term end")
+        alternate.correct_details(
+            reason, name, email, voting_unit, term_start, term_end
+        )
+        self.save(alternate)
 
     def senators(self) -> list[Senator]:
         return [
@@ -215,38 +372,120 @@ class SenateLedger(Application):
         if senator.voting_unit != alternate.voting_unit:
             raise ValueError("An alternate must belong to the senator's voting unit")
         meeting.seat_alternate(senator.id, alternate.id)
-        self.save(meeting)
+        modified = self._reconcile_meeting_absences(meeting)
+        self.save(meeting, *modified)
 
-    def register_attendance(
-        self, meeting_id: UUID, present: list[Senator | Alternate]
+    def unseat_alternate(
+        self, meeting_id: UUID, senator_id: UUID, reason: str
     ) -> None:
+        self._require_reason(reason)
         meeting = self.repository.get(meeting_id)
         assert isinstance(meeting, Meeting)
-        meeting.record_attendance([member.id for member in present])
+        if senator_id not in meeting.alternates:
+            raise ValueError("The senator has no seated alternate at this meeting")
+        meeting.unseat_alternate(senator_id, reason)
+        modified = self._reconcile_meeting_absences(meeting)
+        self.save(meeting, *modified)
 
+    def reschedule_meeting(
+        self, meeting_id: UUID, date: datetime, reason: str
+    ) -> None:
+        self._require_reason(reason)
+        meeting = self.repository.get(meeting_id)
+        assert isinstance(meeting, Meeting)
+        meeting.reschedule(date, reason)
+        modified = self._reconcile_meeting_absences(meeting)
+        self.save(meeting, *modified)
+
+    def correct_meeting_type(
+        self, meeting_id: UUID, meeting_type: str, reason: str
+    ) -> None:
+        self._require_reason(reason)
+        meeting = self.repository.get(meeting_id)
+        assert isinstance(meeting, Meeting)
+        meeting.correct_type(meeting_type, reason)
+        modified = self._reconcile_meeting_absences(meeting)
+        self.save(meeting, *modified)
+
+    def register_attendance(
+        self,
+        meeting_id: UUID,
+        present: list[Senator | Alternate],
+        reason: str = "Attendance recorded",
+    ) -> None:
+        self._require_reason(reason)
+        meeting = self.repository.get(meeting_id)
+        assert isinstance(meeting, Meeting)
+        meeting.replace_attendance([member.id for member in present], reason)
+        modified = self._reconcile_meeting_absences(meeting)
+        self.save(meeting, *modified)
+
+    def excuse_absence(
+        self, senator_id: UUID, meeting_id: UUID, reason: str
+    ) -> None:
+        self._require_reason(reason)
+        senator = self.repository.get(senator_id)
+        meeting = self.repository.get(meeting_id)
+        assert isinstance(senator, Senator)
+        assert isinstance(meeting, Meeting)
         if meeting.type != "regular":
-            self.save(meeting)
-            return
+            raise ValueError("Only absences from regular meetings can be excused")
+        if not senator.term_start <= meeting.date <= senator.term_end:
+            raise ValueError("The senator was not in term on the meeting date")
+        if self._senator_is_represented(meeting, senator.id):
+            raise ValueError("The senator was represented at this meeting")
+        senator.excuse_absence(meeting.id, reason)
+        self.save(senator)
 
-        all_present = set(meeting.present)
-        all_present.update(
-            senator_id
-            for senator_id, alternate_id in meeting.alternates.items()
-            if alternate_id in all_present
-        )
+    def revoke_excused_absence(
+        self, senator_id: UUID, meeting_id: UUID, reason: str
+    ) -> None:
+        self._require_reason(reason)
+        senator = self.repository.get(senator_id)
+        meeting = self.repository.get(meeting_id)
+        assert isinstance(senator, Senator)
+        assert isinstance(meeting, Meeting)
+        if meeting.id not in senator.excused_absences:
+            raise ValueError("This absence is not excused")
+        senator.revoke_excused_absence(meeting.id, reason)
+        self._reconcile_senator_absence(meeting, senator)
+        self.save(senator)
+
+    def _reconcile_meeting_absences(self, meeting: Meeting) -> list[Senator]:
         modified = []
         for senator in self.senators():
-            if senator.id in all_present:
-                if meeting.id in senator.meeting_absences:
-                    senator.clear_absence(meeting.id)
-                    modified.append(senator)
-                continue
-            if senator.term_start > meeting.date or senator.term_end < meeting.date:
-                continue
-            if meeting.id not in senator.meeting_absences:
-                senator.record_absence(meeting.id)
+            starting_version = senator.version
+            self._reconcile_senator_absence(meeting, senator)
+            if senator.version != starting_version:
                 modified.append(senator)
-        self.save(meeting, *modified)
+        return modified
+
+    def _reconcile_senator_absence(
+        self, meeting: Meeting, senator: Senator
+    ) -> None:
+        should_record_absence = (
+            meeting.type == "regular"
+            and senator.term_start <= meeting.date <= senator.term_end
+            and not self._senator_is_represented(meeting, senator.id)
+            and meeting.id not in senator.excused_absences
+        )
+        if should_record_absence and meeting.id not in senator.meeting_absences:
+            senator.record_absence(meeting.id)
+        elif not should_record_absence and meeting.id in senator.meeting_absences:
+            senator.clear_absence(meeting.id)
+
+    @staticmethod
+    def _senator_is_represented(meeting: Meeting, senator_id: UUID) -> bool:
+        present = set(meeting.present)
+        alternate_id = meeting.alternates.get(senator_id)
+        return senator_id in present or (
+            alternate_id is not None and alternate_id in present
+        )
+
+    @staticmethod
+    def _require_reason(reason: str) -> None:
+        if not reason.strip():
+            raise ValueError("A reason is required")
 
     def determine_quorum(self, date: Optional[datetime] = None) -> int:
         """Returns 50% of non-ex-officio senators in good standing, rounded down."""

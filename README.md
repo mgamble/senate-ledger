@@ -48,6 +48,50 @@ Email matching ignores capitalization and surrounding whitespace. Unmatched
 addresses are reported after the import. A present seated alternate prevents the
 represented senator from being charged an absence.
 
+Re-running the attendance command replaces the meeting's complete attendance
+record. Use `--reason` to describe a correction:
+
+```console
+uv run senate-ledger meeting attendance MEETING_ID corrected-attendance.xlsx \
+  --reason "Removed an attendee entered in error"
+```
+
+## Corrections and excused absences
+
+Corrections create new events rather than rewriting the ledger's history. A
+reason is required for each correction:
+
+```console
+uv run senate-ledger senator update SENATOR_ID \
+  --email corrected@example.org \
+  --reason "Corrected directory information"
+
+uv run senate-ledger alternate update ALTERNATE_ID \
+  --voting-unit faculty \
+  --reason "Corrected voting unit"
+
+uv run senate-ledger meeting reschedule MEETING_ID 2026-09-02 \
+  --reason "Original date was incorrect"
+
+uv run senate-ledger meeting set-type MEETING_ID special \
+  --reason "This was a special meeting"
+
+uv run senate-ledger meeting unseat-alternate MEETING_ID SENATOR_ID \
+  --reason "Alternate assignment was entered in error"
+```
+
+An erroneous term ending can be reversed with `senator reinstate`. Excused
+absences do not count against good standing and remain excused if attendance is
+re-imported:
+
+```console
+uv run senate-ledger senator excuse-absence SENATOR_ID MEETING_ID \
+  --reason "Approved medical leave"
+
+uv run senate-ledger senator revoke-excuse SENATOR_ID MEETING_ID \
+  --reason "Excuse was granted in error"
+```
+
 Other useful commands include:
 
 ```console
