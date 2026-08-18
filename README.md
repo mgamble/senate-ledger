@@ -101,3 +101,22 @@ uv run senate-ledger quorum --date 2026-09-01
 uv run senate-ledger alternate --help
 uv run senate-ledger meeting --help
 ```
+
+## Terminal interface
+
+Launch the interactive Textual interface with the same SQLite database used by
+the CLI:
+
+```console
+uv run senate-ledger tui
+uv run senate-ledger tui --database /path/to/ledger.sqlite
+```
+
+The interface provides Dashboard, Senators, Alternates, and Meetings tabs. It
+supports roster and meeting corrections, term ending and reinstatement,
+alternate assignments, excused absences, and attendance replacement with a
+preview of added or removed attendees and changed absences.
+
+Common keys are `1`–`4` to switch tabs, `/` to search, `n` to create, `e` to
+correct, `a` for attendance, `r` to refresh, and `q` to quit. Press `Enter` on a
+table row to view its details and UUID.

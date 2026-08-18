@@ -1,6 +1,17 @@
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Iterable
 
 from openpyxl import load_workbook
+
+from senate_ledger.domain import Alternate, SenateLedger, Senator
+
+
+@dataclass(frozen=True)
+class AttendanceMatch:
+    members: tuple[Senator | Alternate, ...]
+    unmatched: tuple[str, ...]
+    ambiguous: tuple[str, ...]
 
 
 def normalize_email(value: object) -> str:
@@ -39,3 +50,32 @@ def read_attendance_emails(path: Path) -> set[str]:
         }
     finally:
         workbook.close()
+
+
+def match_attendance_emails(
+    ledger: SenateLedger, emails: Iterable[str]
+) -> AttendanceMatch:
+    """Matches normalized attendance emails to the senate roster."""
+    attendance_emails = {
+        normalized for email in emails if (normalized := normalize_email(email))
+    }
+    roster_by_email: dict[str, list[Senator | Alternate]] = {}
+    for member in [*ledger.senators(), *ledger.alternates()]:
+        email = normalize_email(member.email)
+        if email:
+            roster_by_email.setdefault(email, []).append(member)
+
+    ambiguous = tuple(
+        sorted(
+            email
+            for email in attendance_emails
+            if len(roster_by_email.get(email, [])) > 1
+        )
+    )
+    members = tuple(
+        roster_by_email[email][0]
+        for email in sorted(attendance_emails)
+        if len(roster_by_email.get(email, [])) == 1
+    )
+    unmatched = tuple(sorted(attendance_emails - roster_by_email.keys()))
+    return AttendanceMatch(members, unmatched, ambiguous)

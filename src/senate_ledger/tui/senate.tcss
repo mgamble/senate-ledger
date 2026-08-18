@@ -1,0 +1,142 @@
+Screen {
+    background: $surface;
+}
+
+Header {
+    dock: top;
+}
+
+Footer {
+    dock: bottom;
+}
+
+TabbedContent {
+    height: 1fr;
+}
+
+TabPane {
+    padding: 1 2;
+}
+
+#dashboard-grid {
+    padding: 2;
+}
+
+#dashboard-metrics {
+    height: 7;
+}
+
+.metric-card {
+    width: 1fr;
+    height: 7;
+    margin: 0 1;
+    padding: 1;
+    border: round $accent;
+}
+
+.metric-label {
+    color: $text-muted;
+    text-align: center;
+}
+
+.metric {
+    height: 1fr;
+    content-align: center middle;
+    text-align: center;
+    text-style: bold;
+}
+
+.warning {
+    border: round $warning;
+}
+
+#meeting-summary {
+    border: round $panel;
+    margin: 1;
+    padding: 1 2;
+}
+
+.action-bar {
+    height: auto;
+    margin-bottom: 1;
+}
+
+.action-bar Button {
+    margin-right: 1;
+}
+
+#search-senators, #search-alternates {
+    margin-bottom: 1;
+}
+
+DataTable {
+    height: 1fr;
+}
+
+ModalScreen {
+    align: center middle;
+    background: rgba(0, 0, 0, 0.55);
+}
+
+.dialog {
+    width: 72;
+    max-width: 95%;
+    max-height: 90%;
+    background: $surface;
+    border: round $accent;
+    padding: 1 2;
+}
+
+#form-dialog {
+    height: 85%;
+}
+
+#attendance-dialog {
+    height: 34;
+}
+
+#confirm-dialog, #detail-dialog {
+    height: auto;
+}
+
+.dialog-title {
+    text-style: bold;
+    color: $accent;
+    margin-bottom: 1;
+}
+
+.dialog-fields {
+    height: 1fr;
+}
+
+.field-label {
+    color: $text-muted;
+    margin-top: 1;
+}
+
+.dialog-buttons {
+    height: auto;
+    align-horizontal: right;
+    margin-top: 1;
+}
+
+.dialog-buttons Button {
+    margin-left: 1;
+}
+
+.error {
+    color: $error;
+    height: auto;
+}
+
+.email-editor {
+    height: 8;
+    border: round $panel;
+}
+
+.preview {
+    height: auto;
+    max-height: 28;
+    overflow-y: auto;
+    padding: 1;
+}

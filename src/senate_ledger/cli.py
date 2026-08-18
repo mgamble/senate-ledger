@@ -1,4 +1,3 @@
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable
@@ -6,11 +5,14 @@ from uuid import UUID
 
 from cyclopts import App
 
-from senate_ledger.attendance import normalize_email, read_attendance_emails
-from senate_ledger.domain import Alternate, SenateLedger, Senator
+from senate_ledger.attendance import (
+    match_attendance_emails,
+    normalize_email,
+    read_attendance_emails,
+)
+from senate_ledger.domain import Senator
+from senate_ledger.storage import DEFAULT_DATABASE, open_ledger
 
-
-DEFAULT_DATABASE = Path(os.environ.get("SENATE_LEDGER_DB", "senate-ledger.sqlite"))
 
 app = App(
     name="senate-ledger",
@@ -20,17 +22,6 @@ app = App(
 senator_app = app.command(App(name="senator", help="Manage senators."))
 alternate_app = app.command(App(name="alternate", help="Manage alternates."))
 meeting_app = app.command(App(name="meeting", help="Manage meetings."))
-
-
-def _ledger(database: Path) -> SenateLedger:
-    return SenateLedger(
-        env={
-            "PERSISTENCE_MODULE": "eventsourcing.sqlite",
-            "SQLITE_DBNAME": str(database),
-        }
-    )
-
-
 def _format_datetime(value: datetime) -> str:
     return value.isoformat(sep=" ", timespec="minutes")
 
@@ -68,7 +59,7 @@ def add(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Add a senator and print the new senator ID."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         senator_id = ledger.add_senator(
             name,
             email,
@@ -84,7 +75,7 @@ def add(
 @senator_app.command(name="list")
 def list_senators(*, database: Path = DEFAULT_DATABASE) -> None:
     """List all senators."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         senators = ledger.senators()
     _print_senators(senators)
 
@@ -98,7 +89,7 @@ def end(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """End a senator's service."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.end_senator(senator_id, reason, date)
     print(f"Ended service for {senator_id}.")
 
@@ -118,7 +109,7 @@ def update(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Correct senator details while preserving the event history."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.correct_senator(
             senator_id,
             reason,
@@ -142,7 +133,7 @@ def reinstate(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Reverse an erroneous term ending."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.reinstate_senator(senator_id, term_end, reason)
     print(f"Reinstated senator {senator_id}.")
 
@@ -156,7 +147,7 @@ def excuse_absence(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Grant an excused absence for a regular meeting."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.excuse_absence(senator_id, meeting_id, reason)
     print(f"Excused senator {senator_id} from meeting {meeting_id}.")
 
@@ -170,7 +161,7 @@ def revoke_excuse(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Revoke an excused absence granted in error."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.revoke_excused_absence(senator_id, meeting_id, reason)
     print(f"Revoked the excuse for senator {senator_id} at meeting {meeting_id}.")
 
@@ -182,7 +173,7 @@ def standing(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """List senators in good standing on a date."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         senators = ledger.senators_in_good_standing(date)
     _print_senators(senators)
 
@@ -194,7 +185,7 @@ def fallen(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """List senators whose terms should be ended because of absences."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         senators = ledger.senators_fallen_out_of_good_standing(date)
     _print_senators(senators)
 
@@ -228,7 +219,7 @@ def add_alternate(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Add an alternate and print the new alternate ID."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         alternate_id = ledger.add_alternate(
             name, email, voting_unit, term_start, term_end
         )
@@ -238,7 +229,7 @@ def add_alternate(
 @alternate_app.command(name="list")
 def list_alternates(*, database: Path = DEFAULT_DATABASE) -> None:
     """List all alternates."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         alternates = ledger.alternates()
     _print_table(
         ("ID", "NAME", "UNIT", "TERM START", "TERM END"),
@@ -268,7 +259,7 @@ def update_alternate(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Correct alternate details while preserving the event history."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.correct_alternate(
             alternate_id,
             reason,
@@ -289,7 +280,7 @@ def schedule(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Schedule a meeting and print the new meeting ID."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         meeting_id = ledger.schedule_meeting(date, meeting_type)
     print(meeting_id)
 
@@ -297,7 +288,7 @@ def schedule(
 @meeting_app.command(name="list")
 def list_meetings(*, database: Path = DEFAULT_DATABASE) -> None:
     """List all meetings."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         meetings = ledger.meetings()
     _print_table(
         ("ID", "DATE", "TYPE", "PRESENT", "ALTERNATES", "ADJOURNED"),
@@ -338,30 +329,15 @@ def attendance(
         for value in email or []
         if (normalized := normalize_email(value))
     )
-    with _ledger(database) as ledger:
-        roster_by_email: dict[str, list[Senator | Alternate]] = {}
-        for member in [*ledger.senators(), *ledger.alternates()]:
-            email = normalize_email(member.email)
-            if email:
-                roster_by_email.setdefault(email, []).append(member)
-
-        ambiguous = sorted(
-            email
-            for email in attendance_emails
-            if len(roster_by_email.get(email, [])) > 1
-        )
-        if ambiguous:
+    with open_ledger(database) as ledger:
+        matched = match_attendance_emails(ledger, attendance_emails)
+        if matched.ambiguous:
             raise ValueError(
                 "Attendance emails match multiple roster members: "
-                + ", ".join(ambiguous)
+                + ", ".join(matched.ambiguous)
             )
-
-        members = [
-            roster_by_email[email][0]
-            for email in sorted(attendance_emails)
-            if email in roster_by_email
-        ]
-        unmatched = sorted(attendance_emails - roster_by_email.keys())
+        members = list(matched.members)
+        unmatched = matched.unmatched
         correction_reason = reason or (
             f"Imported attendance from {attendance_file.name}"
             if attendance_file is not None
@@ -384,7 +360,7 @@ def seat_alternate(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Seat an alternate for a senator at a meeting."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.seat_alternate(meeting_id, senator_id, alternate_id)
     print(f"Seated alternate {alternate_id} for senator {senator_id}.")
 
@@ -398,7 +374,7 @@ def unseat_alternate(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Remove an alternate assignment entered in error."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.unseat_alternate(meeting_id, senator_id, reason)
     print(f"Removed the alternate assignment for senator {senator_id}.")
 
@@ -412,7 +388,7 @@ def reschedule(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Correct a meeting's scheduled date."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.reschedule_meeting(meeting_id, date, reason)
     print(f"Rescheduled meeting {meeting_id} to {_format_datetime(date)}.")
 
@@ -426,7 +402,7 @@ def set_meeting_type(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Correct a meeting's type."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         ledger.correct_meeting_type(meeting_id, meeting_type, reason)
     print(f"Changed meeting {meeting_id} to type {meeting_type}.")
 
@@ -438,9 +414,17 @@ def quorum(
     database: Path = DEFAULT_DATABASE,
 ) -> None:
     """Print the quorum requirement on a date."""
-    with _ledger(database) as ledger:
+    with open_ledger(database) as ledger:
         required = ledger.determine_quorum(date)
     print(required)
+
+
+@app.command
+def tui(*, database: Path = DEFAULT_DATABASE) -> None:
+    """Launch the interactive terminal interface."""
+    from senate_ledger.tui import SenateLedgerTUI
+
+    SenateLedgerTUI(database).run()
 
 
 def main() -> None:
