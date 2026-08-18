@@ -1,0 +1,21 @@
+[project]
+name = "senate-ledger"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Matthew Gamble", email = "gamblemj@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "cyclopts>=4.22.5",
+    "eventsourcing>=9.5.4",
+    "textual>=8.2.8",
+]
+
+[project.scripts]
+senate-ledger = "senate_ledger:main"
+
+[build-system]
+requires = ["uv_build>=0.11.19,<0.12.0"]
+build-backend = "uv_build"
