@@ -69,6 +69,12 @@ class SenateLedgerTUITestCase(IsolatedAsyncioTestCase):
             await pilot.pause()
             voting_unit = app.screen.query_one("#field-voting_unit", Select)
             self.assertEqual(voting_unit.value, "Medicine")
+            self.assertEqual(
+                app.screen.query_one("#field-term_start", Input).value, "2026-01-01"
+            )
+            self.assertEqual(
+                app.screen.query_one("#field-term_end", Input).value, "2026-12-31"
+            )
             member_type = app.screen.query_one("#field-member_type", Select)
             self.assertEqual(member_type.value, "regular")
             position = app.screen.query_one("#field-position", Select)
@@ -77,6 +83,12 @@ class SenateLedgerTUITestCase(IsolatedAsyncioTestCase):
             await pilot.pause()
             voting_unit = app.screen.query_one("#field-voting_unit", Select)
             self.assertEqual(voting_unit.value, "Medicine")
+            self.assertEqual(
+                app.screen.query_one("#field-term_start", Input).value, "2026-01-01"
+            )
+            self.assertEqual(
+                app.screen.query_one("#field-term_end", Input).value, "2026-12-31"
+            )
         with open_ledger(self.database) as ledger:
             self.assertEqual(ledger.senators()[0].email, "ada@example.org")
 

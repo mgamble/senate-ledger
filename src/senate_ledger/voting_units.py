@@ -7,6 +7,7 @@ class VotingUnit(StrEnum):
     POSTDOC = "postdoc"
     GRAD_STUDENT = "grad_student"
     MED_STUDENT = "med_student"
+    MSTP_STUDENT = "mstp_student"
     ANESTHESIOLOGY = "Anesthesiology"
     BIOCHEMISTRY = "Biochemistry"
     CARDIOTHORACIC_AND_VASCULAR_SURGERY = "Cardiothoracic & Vascular Surgery"

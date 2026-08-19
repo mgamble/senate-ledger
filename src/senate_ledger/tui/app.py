@@ -49,6 +49,8 @@ class SenateLedgerTUI(App[None]):
         self.database = database
         self._pending_attendance: tuple[UUID, tuple[UUID, ...], str] | None = None
         self._last_voting_unit: str | None = None
+        self._last_term_start: str | None = None
+        self._last_term_end: str | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -285,6 +287,10 @@ class SenateLedgerTUI(App[None]):
     def _remember_voting_unit(self, data: dict[str, str]) -> None:
         self._last_voting_unit = data["voting_unit"]
 
+    def _remember_term_dates(self, data: dict[str, str]) -> None:
+        self._last_term_start = data["term_start"]
+        self._last_term_end = data["term_end"]
+
     @staticmethod
     def _parse_datetime(value: str) -> datetime:
         return datetime.fromisoformat(value)
@@ -364,8 +370,20 @@ class SenateLedgerTUI(App[None]):
                     required=True,
                     choices=POSITION_CHOICES,
                 ),
-                FieldSpec("term_start", "Term start", placeholder="YYYY-MM-DD", required=True),
-                FieldSpec("term_end", "Term end", placeholder="YYYY-MM-DD", required=True),
+                FieldSpec(
+                    "term_start",
+                    "Term start",
+                    self._last_term_start or "",
+                    placeholder="YYYY-MM-DD",
+                    required=True,
+                ),
+                FieldSpec(
+                    "term_end",
+                    "Term end",
+                    self._last_term_end or "",
+                    placeholder="YYYY-MM-DD",
+                    required=True,
+                ),
             ),
             self._add_senator,
         )
@@ -374,6 +392,7 @@ class SenateLedgerTUI(App[None]):
         if not data:
             return
         self._remember_voting_unit(data)
+        self._remember_term_dates(data)
         self._apply(
             lambda: self._add_senator_record(data),
             f"Added senator {data['name']}.",
@@ -588,8 +607,12 @@ class SenateLedgerTUI(App[None]):
                     required=True,
                     choices=VOTING_UNIT_CHOICES,
                 ),
-                FieldSpec("term_start", "Term start", required=True),
-                FieldSpec("term_end", "Term end", required=True),
+                FieldSpec(
+                    "term_start", "Term start", self._last_term_start or "", required=True
+                ),
+                FieldSpec(
+                    "term_end", "Term end", self._last_term_end or "", required=True
+                ),
             ),
             self._add_alternate,
         )
@@ -598,6 +621,7 @@ class SenateLedgerTUI(App[None]):
         if not data:
             return
         self._remember_voting_unit(data)
+        self._remember_term_dates(data)
         self._apply(
             lambda: self._with_ledger(
                 lambda ledger: ledger.add_alternate(
