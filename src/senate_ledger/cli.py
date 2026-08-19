@@ -11,7 +11,9 @@ from senate_ledger.attendance import (
     read_attendance_emails,
 )
 from senate_ledger.domain import Senator
+from senate_ledger.member_details import MemberType, Position
 from senate_ledger.storage import DEFAULT_DATABASE, open_ledger
+from senate_ledger.voting_units import VotingUnit
 
 
 app = App(
@@ -63,9 +65,9 @@ def add(
         senator_id = ledger.add_senator(
             name,
             email,
-            voting_unit,
-            member_type,
-            position,
+            VotingUnit(voting_unit),
+            MemberType(member_type),
+            Position(position),
             term_start,
             term_end,
         )
@@ -115,9 +117,9 @@ def update(
             reason,
             name,
             email,
-            voting_unit,
-            member_type,
-            position,
+            VotingUnit(voting_unit) if voting_unit is not None else None,
+            MemberType(member_type) if member_type is not None else None,
+            Position(position) if position is not None else None,
             term_start,
             term_end,
         )
@@ -221,7 +223,7 @@ def add_alternate(
     """Add an alternate and print the new alternate ID."""
     with open_ledger(database) as ledger:
         alternate_id = ledger.add_alternate(
-            name, email, voting_unit, term_start, term_end
+            name, email, VotingUnit(voting_unit), term_start, term_end
         )
     print(alternate_id)
 
@@ -265,7 +267,7 @@ def update_alternate(
             reason,
             name,
             email,
-            voting_unit,
+            VotingUnit(voting_unit) if voting_unit is not None else None,
             term_start,
             term_end,
         )

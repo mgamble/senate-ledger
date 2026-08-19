@@ -19,9 +19,9 @@ Add and list senators:
 ```console
 uv run senate-ledger senator add "Ada Lovelace" \
   --email ada@example.org \
-  --voting-unit faculty \
+  --voting-unit Medicine \
   --member-type regular \
-  --position senator \
+  --position None \
   --term-start 2026-01-01 \
   --term-end 2026-12-31
 
@@ -67,7 +67,7 @@ uv run senate-ledger senator update SENATOR_ID \
   --reason "Corrected directory information"
 
 uv run senate-ledger alternate update ALTERNATE_ID \
-  --voting-unit faculty \
+  --voting-unit Medicine \
   --reason "Corrected voting unit"
 
 uv run senate-ledger meeting reschedule MEETING_ID 2026-09-02 \

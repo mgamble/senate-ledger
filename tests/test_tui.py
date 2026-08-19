@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import IsolatedAsyncioTestCase
 
-from textual.widgets import DataTable, Input, Static, TabbedContent, TextArea
+from textual.widgets import DataTable, Input, Select, Static, TabbedContent, TextArea
 
 from senate_ledger.storage import open_ledger
 from senate_ledger.tui import SenateLedgerTUI
@@ -21,9 +21,9 @@ class SenateLedgerTUITestCase(IsolatedAsyncioTestCase):
             ledger.add_senator(
                 "Ada",
                 "ada@example.org",
-                "faculty",
+                "Medicine",
                 "regular",
-                "senator",
+                "None",
                 datetime(2026, 1, 1),
                 datetime(2026, 12, 31),
             )
@@ -47,29 +47,93 @@ class SenateLedgerTUITestCase(IsolatedAsyncioTestCase):
             values = {
                 "name": "Ada",
                 "email": "ada@example.org",
-                "voting_unit": "faculty",
-                "member_type": "regular",
-                "position": "senator",
+                "voting_unit": "Medicine",
+                "member_type": "ex_officio",
+                "position": "Secretary",
                 "term_start": "2026-01-01",
                 "term_end": "2026-12-31",
             }
             for key, value in values.items():
-                app.screen.query_one(f"#field-{key}", Input).value = value
+                field = app.screen.query_one(f"#field-{key}")
+                if isinstance(field, Select):
+                    field.value = value
+                else:
+                    self.assertIsInstance(field, Input)
+                    field.value = value
             await pilot.click("#save")
             await pilot.pause()
 
             self.assertEqual(app.query_one("#senators-table", DataTable).row_count, 1)
+
+            await pilot.press("2", "n")
+            await pilot.pause()
+            voting_unit = app.screen.query_one("#field-voting_unit", Select)
+            self.assertEqual(voting_unit.value, "Medicine")
+            member_type = app.screen.query_one("#field-member_type", Select)
+            self.assertEqual(member_type.value, "regular")
+            position = app.screen.query_one("#field-position", Select)
+            self.assertEqual(position.value, "None")
+            await pilot.press("escape", "3", "n")
+            await pilot.pause()
+            voting_unit = app.screen.query_one("#field-voting_unit", Select)
+            self.assertEqual(voting_unit.value, "Medicine")
         with open_ledger(self.database) as ledger:
             self.assertEqual(ledger.senators()[0].email, "ada@example.org")
+
+    async def test_all_fixed_choice_fields_are_dropdowns(self) -> None:
+        with open_ledger(self.database) as ledger:
+            ledger.add_senator(
+                "Ada",
+                "ada@example.org",
+                "Medicine",
+                "ex_officio",
+                "Secretary",
+                datetime(2026, 1, 1),
+                datetime(2026, 12, 31),
+            )
+            ledger.add_alternate(
+                "Grace",
+                "grace@example.org",
+                "Medicine",
+                datetime(2026, 1, 1),
+                datetime(2026, 12, 31),
+            )
+
+        app = SenateLedgerTUI(self.database)
+        async with app.run_test(size=(120, 40)) as pilot:
+            for tab, action, expected_value in (
+                ("2", "n", Select.NULL),
+                ("2", "e", "Medicine"),
+                ("3", "n", Select.NULL),
+                ("3", "e", "Medicine"),
+            ):
+                await pilot.press(tab, action)
+                await pilot.pause()
+                voting_unit = app.screen.query_one("#field-voting_unit")
+                self.assertIsInstance(voting_unit, Select)
+                self.assertEqual(voting_unit.value, expected_value)
+                if tab == "2":
+                    member_type = app.screen.query_one("#field-member_type")
+                    self.assertIsInstance(member_type, Select)
+                    position = app.screen.query_one("#field-position")
+                    self.assertIsInstance(position, Select)
+                    if action == "n":
+                        self.assertEqual(member_type.value, "regular")
+                        self.assertEqual(position.value, "None")
+                    else:
+                        self.assertEqual(member_type.value, "ex_officio")
+                        self.assertEqual(position.value, "Secretary")
+                await pilot.press("escape")
+                await pilot.pause()
 
     async def test_attendance_preview_and_confirmation_persist_attendance(self) -> None:
         with open_ledger(self.database) as ledger:
             senator_id = ledger.add_senator(
                 "Ada",
                 "ada@example.org",
-                "faculty",
+                "Medicine",
                 "regular",
-                "senator",
+                "None",
                 datetime(2026, 1, 1),
                 datetime(2026, 12, 31),
             )

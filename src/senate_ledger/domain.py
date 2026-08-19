@@ -6,6 +6,9 @@ from uuid import UUID, uuid5, NAMESPACE_URL
 from eventsourcing.domain import Aggregate, event, DomainEvent
 from eventsourcing.application import Application, EventSourcedLog
 
+from senate_ledger.member_details import MemberType, Position
+from senate_ledger.voting_units import VotingUnit
+
 
 class Senator(Aggregate):
     @event("SenatorAdded")
@@ -13,20 +16,18 @@ class Senator(Aggregate):
         self,
         name: str,
         email: str,
-        voting_unit: str,
-        member_type: str,
-        position: str,
+        voting_unit: VotingUnit,
+        member_type: MemberType,
+        position: Position,
         term_start: datetime,
         term_end: datetime,
     ) -> None:
 
         self.name = name
         self.email = email
-        self.voting_unit = voting_unit
-        self.member_type = (
-            member_type  # regular, ex_officio, alumni, house_staff, alternate
-        )
-        self.position = position
+        self.voting_unit = VotingUnit(voting_unit)
+        self.member_type = MemberType(member_type)
+        self.position = Position(position)
         self.term_start = term_start
         self.term_end = term_end
         self.meeting_absences: list[UUID] = []
@@ -44,9 +45,9 @@ class Senator(Aggregate):
         reason: str,
         name: Optional[str] = None,
         email: Optional[str] = None,
-        voting_unit: Optional[str] = None,
-        member_type: Optional[str] = None,
-        position: Optional[str] = None,
+        voting_unit: Optional[VotingUnit] = None,
+        member_type: Optional[MemberType] = None,
+        position: Optional[Position] = None,
         term_start: Optional[datetime] = None,
         term_end: Optional[datetime] = None,
     ) -> None:
@@ -55,11 +56,11 @@ class Senator(Aggregate):
         if email is not None:
             self.email = email
         if voting_unit is not None:
-            self.voting_unit = voting_unit
+            self.voting_unit = VotingUnit(voting_unit)
         if member_type is not None:
-            self.member_type = member_type
+            self.member_type = MemberType(member_type)
         if position is not None:
-            self.position = position
+            self.position = Position(position)
         if term_start is not None:
             self.term_start = term_start
         if term_end is not None:
@@ -97,13 +98,13 @@ class Alternate(Aggregate):
         self,
         name: str,
         email: str,
-        voting_unit: str,
+        voting_unit: VotingUnit,
         term_start: datetime,
         term_end: datetime,
     ) -> None:
         self.name = name
         self.email = email
-        self.voting_unit = voting_unit
+        self.voting_unit = VotingUnit(voting_unit)
         self.term_start = term_start
         self.term_end = term_end
 
@@ -113,7 +114,7 @@ class Alternate(Aggregate):
         reason: str,
         name: Optional[str] = None,
         email: Optional[str] = None,
-        voting_unit: Optional[str] = None,
+        voting_unit: Optional[VotingUnit] = None,
         term_start: Optional[datetime] = None,
         term_end: Optional[datetime] = None,
     ) -> None:
@@ -122,7 +123,7 @@ class Alternate(Aggregate):
         if email is not None:
             self.email = email
         if voting_unit is not None:
-            self.voting_unit = voting_unit
+            self.voting_unit = VotingUnit(voting_unit)
         if term_start is not None:
             self.term_start = term_start
         if term_end is not None:
@@ -220,14 +221,26 @@ class SenateLedger(Application):
         self,
         name: str,
         email: str,
-        voting_unit: str,
-        member_type: str,
-        position: str,
+        voting_unit: VotingUnit,
+        member_type: MemberType,
+        position: Position,
         term_start: datetime,
         term_end: datetime,
     ) -> UUID:
+        validated_position = Position(position)
+        self._require_position_available(
+            validated_position,
+            term_start,
+            term_end,
+        )
         senator = Senator(
-            name, email, voting_unit, member_type, position, term_start, term_end
+            name,
+            email,
+            voting_unit,
+            member_type,
+            validated_position,
+            term_start,
+            term_end,
         )
         log_entry = self.senator_log.trigger_event(
             senator_id=senator.id,
@@ -250,9 +263,9 @@ class SenateLedger(Application):
         reason: str,
         name: Optional[str] = None,
         email: Optional[str] = None,
-        voting_unit: Optional[str] = None,
-        member_type: Optional[str] = None,
-        position: Optional[str] = None,
+        voting_unit: Optional[VotingUnit] = None,
+        member_type: Optional[MemberType] = None,
+        position: Optional[Position] = None,
         term_start: Optional[datetime] = None,
         term_end: Optional[datetime] = None,
     ) -> None:
@@ -267,6 +280,15 @@ class SenateLedger(Application):
         corrected_end = term_end if term_end is not None else senator.term_end
         if corrected_start > corrected_end:
             raise ValueError("A senator's term start cannot be after the term end")
+        corrected_position = (
+            Position(position) if position is not None else senator.position
+        )
+        self._require_position_available(
+            corrected_position,
+            corrected_start,
+            corrected_end,
+            exclude_id=senator.id,
+        )
         senator.correct_details(
             reason,
             name,
@@ -289,6 +311,12 @@ class SenateLedger(Application):
         assert isinstance(senator, Senator)
         if term_end < senator.term_start:
             raise ValueError("A senator's term end cannot precede the term start")
+        self._require_position_available(
+            senator.position,
+            senator.term_start,
+            term_end,
+            exclude_id=senator.id,
+        )
         senator.reinstate_service(term_end, reason)
         for meeting in self.meetings():
             self._reconcile_senator_absence(meeting, senator)
@@ -298,7 +326,7 @@ class SenateLedger(Application):
         self,
         name: str,
         email: str,
-        voting_unit: str,
+        voting_unit: VotingUnit,
         term_start: datetime,
         term_end: datetime,
     ) -> UUID:
@@ -313,7 +341,7 @@ class SenateLedger(Application):
         reason: str,
         name: Optional[str] = None,
         email: Optional[str] = None,
-        voting_unit: Optional[str] = None,
+        voting_unit: Optional[VotingUnit] = None,
         term_start: Optional[datetime] = None,
         term_end: Optional[datetime] = None,
     ) -> None:
@@ -486,6 +514,26 @@ class SenateLedger(Application):
     def _require_reason(reason: str) -> None:
         if not reason.strip():
             raise ValueError("A reason is required")
+
+    def _require_position_available(
+        self,
+        position: Position,
+        term_start: datetime,
+        term_end: datetime,
+        exclude_id: Optional[UUID] = None,
+    ) -> None:
+        if position == Position.NONE:
+            return
+        for senator in self.senators():
+            if senator.id == exclude_id or senator.position != position:
+                continue
+            terms_overlap = (
+                term_start <= senator.term_end and senator.term_start <= term_end
+            )
+            if terms_overlap:
+                raise ValueError(
+                    f"The {position.value} position is already held during this term"
+                )
 
     def determine_quorum(self, date: Optional[datetime] = None) -> int:
         """Returns 50% of non-ex-officio senators in good standing, rounded down."""

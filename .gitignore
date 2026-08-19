@@ -12,3 +12,4 @@ wheels/
 # Attendance spreadsheets
 *.xlsx
 *.sqlite
+*.pdf

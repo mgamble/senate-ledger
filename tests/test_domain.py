@@ -2,6 +2,8 @@ from datetime import datetime
 from unittest import TestCase
 
 from senate_ledger.domain import Alternate, Meeting, SenateLedger, Senator
+from senate_ledger.member_details import Position
+from senate_ledger.voting_units import VotingUnit
 
 
 class SenateLedgerTestCase(TestCase):
@@ -14,14 +16,15 @@ class SenateLedgerTestCase(TestCase):
         self,
         name: str,
         member_type: str = "regular",
-        voting_unit: str = "faculty",
+        voting_unit: VotingUnit = VotingUnit.MEDICINE,
+        position: Position = Position.NONE,
     ):
         return self.app.add_senator(
             name=name,
             email=f"{name.lower()}@example.org",
             voting_unit=voting_unit,
             member_type=member_type,
-            position="senator",
+            position=position,
             term_start=self.term_start,
             term_end=self.term_end,
         )
@@ -45,7 +48,7 @@ class SenateLedgerTestCase(TestCase):
             reason="Corrected directory information",
             name="Ada Lovelace",
             email="ada.lovelace@example.org",
-            position="faculty senator",
+            position="Speaker",
         )
         self.app.end_senator(senator_id, "Entered in error", datetime(2026, 8, 1))
 
@@ -58,7 +61,7 @@ class SenateLedgerTestCase(TestCase):
         senator = self.app.repository.get(senator_id)
         self.assertEqual(senator.name, "Ada Lovelace")
         self.assertEqual(senator.email, "ada.lovelace@example.org")
-        self.assertEqual(senator.position, "faculty senator")
+        self.assertEqual(senator.position, "Speaker")
         self.assertEqual(senator.term_end, datetime(2027, 12, 31))
         self.assertIsNone(senator.end_reason)
 
@@ -66,7 +69,7 @@ class SenateLedgerTestCase(TestCase):
         alternate_id = self.app.add_alternate(
             "Grace",
             "wrong@example.org",
-            "faculty",
+            VotingUnit.MEDICINE,
             self.term_start,
             self.term_end,
         )
@@ -81,12 +84,131 @@ class SenateLedgerTestCase(TestCase):
         self.assertIsInstance(alternate, Alternate)
         self.assertEqual(alternate.email, "grace@example.org")
 
+    def test_rejects_invalid_voting_unit_when_adding_a_member(self) -> None:
+        with self.assertRaisesRegex(ValueError, "not a valid VotingUnit"):
+            self.app.add_senator(
+                "Ada",
+                "ada@example.org",
+                "faculty",  # type: ignore[arg-type]
+                "regular",
+                "None",
+                self.term_start,
+                self.term_end,
+            )
+
+        with self.assertRaisesRegex(ValueError, "not a valid VotingUnit"):
+            self.app.add_alternate(
+                "Grace",
+                "grace@example.org",
+                "students",  # type: ignore[arg-type]
+                self.term_start,
+                self.term_end,
+            )
+
+    def test_rejects_invalid_voting_unit_when_correcting_a_member(self) -> None:
+        senator_id = self.add_senator("Ada")
+
+        with self.assertRaisesRegex(ValueError, "not a valid VotingUnit"):
+            self.app.correct_senator(
+                senator_id,
+                reason="Incorrect correction",
+                voting_unit="faculty",  # type: ignore[arg-type]
+            )
+
+        senator = self.app.repository.get(senator_id)
+        self.assertEqual(senator.voting_unit, VotingUnit.MEDICINE)
+
+    def test_rejects_invalid_member_type_and_position(self) -> None:
+        with self.assertRaisesRegex(ValueError, "not a valid MemberType"):
+            self.app.add_senator(
+                "Ada",
+                "ada@example.org",
+                VotingUnit.MEDICINE,
+                "alumni",  # type: ignore[arg-type]
+                "None",
+                self.term_start,
+                self.term_end,
+            )
+
+        with self.assertRaisesRegex(ValueError, "not a valid Position"):
+            self.app.add_senator(
+                "Ada",
+                "ada@example.org",
+                VotingUnit.MEDICINE,
+                "regular",
+                "senator",  # type: ignore[arg-type]
+                self.term_start,
+                self.term_end,
+            )
+
+    def test_officer_positions_cannot_overlap(self) -> None:
+        self.add_senator("Ada", position=Position.SPEAKER)
+
+        with self.assertRaisesRegex(
+            ValueError, "Speaker position is already held"
+        ):
+            self.add_senator("Grace", position=Position.SPEAKER)
+
+        self.add_senator("Marie", position=Position.TREASURER)
+        self.add_senator("Katherine")
+        self.add_senator("Dorothy")
+
+    def test_officer_position_can_be_reused_after_term_ends(self) -> None:
+        self.add_senator("Ada", position=Position.SECRETARY)
+
+        senator_id = self.app.add_senator(
+            "Grace",
+            "grace@example.org",
+            VotingUnit.MEDICINE,
+            "regular",
+            Position.SECRETARY,
+            datetime(2027, 1, 1),
+            datetime(2027, 12, 31),
+        )
+
+        self.assertIsNotNone(senator_id)
+
+    def test_correction_cannot_duplicate_an_officer_position(self) -> None:
+        self.add_senator("Ada", position=Position.VICE_SPEAKER)
+        grace_id = self.add_senator("Grace")
+
+        with self.assertRaisesRegex(
+            ValueError, "Vice-speaker position is already held"
+        ):
+            self.app.correct_senator(
+                grace_id,
+                reason="Elected as an officer",
+                position=Position.VICE_SPEAKER,
+            )
+
+    def test_reinstatement_cannot_create_an_officer_overlap(self) -> None:
+        ada_id = self.add_senator("Ada", position=Position.PARLEMENTARIAN)
+        self.app.end_senator(ada_id, "Term ended", datetime(2026, 6, 30))
+        self.app.add_senator(
+            "Grace",
+            "grace@example.org",
+            VotingUnit.MEDICINE,
+            "regular",
+            Position.PARLEMENTARIAN,
+            datetime(2026, 7, 1),
+            self.term_end,
+        )
+
+        with self.assertRaisesRegex(
+            ValueError, "Parlementarian position is already held"
+        ):
+            self.app.reinstate_senator(
+                ada_id,
+                self.term_end,
+                "Original end date was incorrect",
+            )
+
     def test_seat_alternate_is_persisted(self) -> None:
         senator_id = self.add_senator("Ada")
         alternate_id = self.app.add_alternate(
             "Grace",
             "grace@example.org",
-            "faculty",
+            VotingUnit.MEDICINE,
             self.term_start,
             self.term_end,
         )
@@ -103,7 +225,7 @@ class SenateLedgerTestCase(TestCase):
         alternate_id = self.app.add_alternate(
             "Grace",
             "grace@example.org",
-            "students",
+            VotingUnit.SURGERY,
             self.term_start,
             self.term_end,
         )
@@ -117,7 +239,7 @@ class SenateLedgerTestCase(TestCase):
         alternate_id = self.app.add_alternate(
             "Grace",
             "grace@example.org",
-            "faculty",
+            VotingUnit.MEDICINE,
             self.term_start,
             self.term_end,
         )
@@ -137,7 +259,7 @@ class SenateLedgerTestCase(TestCase):
         alternate_id = self.app.add_alternate(
             "Grace",
             "grace@example.org",
-            "faculty",
+            VotingUnit.MEDICINE,
             self.term_start,
             self.term_end,
         )
@@ -191,9 +313,9 @@ class SenateLedgerTestCase(TestCase):
         senator_id = self.app.add_senator(
             "Ada",
             "ada@example.org",
-            "faculty",
+            VotingUnit.MEDICINE,
             "regular",
-            "senator",
+            "None",
             datetime(2026, 8, 10),
             self.term_end,
         )
@@ -296,11 +418,10 @@ class SenateLedgerTestCase(TestCase):
 
         self.assertEqual(fallen_ids, {fallen_id})
 
-    def test_quorum_counts_all_member_types_except_ex_officio(self) -> None:
-        for index, member_type in enumerate(
-            ("regular", "alumni", "house_staff", "alternate", "ex_officio")
-        ):
-            self.add_senator(f"Senator{index}", member_type=member_type)
+    def test_quorum_excludes_ex_officio_members(self) -> None:
+        for index in range(4):
+            self.add_senator(f"Senator{index}")
+        self.add_senator("ExOfficio", member_type="ex_officio")
 
         quorum = self.app.determine_quorum(datetime(2026, 8, 17))
 

@@ -12,7 +12,9 @@ from textual.widgets import TabbedContent, TabPane
 
 from senate_ledger.attendance import match_attendance_emails, read_attendance_emails
 from senate_ledger.domain import Alternate, Meeting, Senator
+from senate_ledger.member_details import MEMBER_TYPE_CHOICES, POSITION_CHOICES
 from senate_ledger.storage import DEFAULT_DATABASE, open_ledger
+from senate_ledger.voting_units import VOTING_UNIT_CHOICES
 from senate_ledger.tui.dialogs import (
     AttendanceDialog,
     ConfirmDialog,
@@ -46,6 +48,7 @@ class SenateLedgerTUI(App[None]):
         super().__init__()
         self.database = database
         self._pending_attendance: tuple[UUID, tuple[UUID, ...], str] | None = None
+        self._last_voting_unit: str | None = None
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -276,6 +279,12 @@ class SenateLedgerTUI(App[None]):
     ) -> None:
         self.push_screen(FormDialog(title, fields), callback)
 
+    def _voting_unit_default(self, fallback: str = "") -> str:
+        return self._last_voting_unit or fallback
+
+    def _remember_voting_unit(self, data: dict[str, str]) -> None:
+        self._last_voting_unit = data["voting_unit"]
+
     @staticmethod
     def _parse_datetime(value: str) -> datetime:
         return datetime.fromisoformat(value)
@@ -334,9 +343,27 @@ class SenateLedgerTUI(App[None]):
             (
                 FieldSpec("name", "Name", required=True),
                 FieldSpec("email", "Email", required=True),
-                FieldSpec("voting_unit", "Voting unit", required=True),
-                FieldSpec("member_type", "Member type", "regular", required=True),
-                FieldSpec("position", "Position", required=True),
+                FieldSpec(
+                    "voting_unit",
+                    "Voting unit",
+                    self._voting_unit_default(),
+                    required=True,
+                    choices=VOTING_UNIT_CHOICES,
+                ),
+                FieldSpec(
+                    "member_type",
+                    "Member type",
+                    "regular",
+                    required=True,
+                    choices=MEMBER_TYPE_CHOICES,
+                ),
+                FieldSpec(
+                    "position",
+                    "Position",
+                    "None",
+                    required=True,
+                    choices=POSITION_CHOICES,
+                ),
                 FieldSpec("term_start", "Term start", placeholder="YYYY-MM-DD", required=True),
                 FieldSpec("term_end", "Term end", placeholder="YYYY-MM-DD", required=True),
             ),
@@ -346,6 +373,7 @@ class SenateLedgerTUI(App[None]):
     def _add_senator(self, data: FormResult) -> None:
         if not data:
             return
+        self._remember_voting_unit(data)
         self._apply(
             lambda: self._add_senator_record(data),
             f"Added senator {data['name']}.",
@@ -375,9 +403,24 @@ class SenateLedgerTUI(App[None]):
             (
                 FieldSpec("name", "Name", senator.name),
                 FieldSpec("email", "Email", senator.email),
-                FieldSpec("voting_unit", "Voting unit", senator.voting_unit),
-                FieldSpec("member_type", "Member type", senator.member_type),
-                FieldSpec("position", "Position", senator.position),
+                FieldSpec(
+                    "voting_unit",
+                    "Voting unit",
+                    self._voting_unit_default(senator.voting_unit),
+                    choices=VOTING_UNIT_CHOICES,
+                ),
+                FieldSpec(
+                    "member_type",
+                    "Member type",
+                    senator.member_type,
+                    choices=MEMBER_TYPE_CHOICES,
+                ),
+                FieldSpec(
+                    "position",
+                    "Position",
+                    senator.position,
+                    choices=POSITION_CHOICES,
+                ),
                 FieldSpec("term_start", "Term start", str(senator.term_start.date())),
                 FieldSpec("term_end", "Term end", str(senator.term_end.date())),
                 FieldSpec("reason", "Correction reason", required=True),
@@ -388,6 +431,7 @@ class SenateLedgerTUI(App[None]):
     def _edit_senator(self, senator_id: UUID, data: FormResult) -> None:
         if not data:
             return
+        self._remember_voting_unit(data)
         self._apply(
             lambda: self._correct_senator_record(senator_id, data),
             "Senator corrected.",
@@ -537,7 +581,13 @@ class SenateLedgerTUI(App[None]):
             (
                 FieldSpec("name", "Name", required=True),
                 FieldSpec("email", "Email", required=True),
-                FieldSpec("voting_unit", "Voting unit", required=True),
+                FieldSpec(
+                    "voting_unit",
+                    "Voting unit",
+                    self._voting_unit_default(),
+                    required=True,
+                    choices=VOTING_UNIT_CHOICES,
+                ),
                 FieldSpec("term_start", "Term start", required=True),
                 FieldSpec("term_end", "Term end", required=True),
             ),
@@ -547,6 +597,7 @@ class SenateLedgerTUI(App[None]):
     def _add_alternate(self, data: FormResult) -> None:
         if not data:
             return
+        self._remember_voting_unit(data)
         self._apply(
             lambda: self._with_ledger(
                 lambda ledger: ledger.add_alternate(
@@ -572,7 +623,12 @@ class SenateLedgerTUI(App[None]):
             (
                 FieldSpec("name", "Name", alternate.name),
                 FieldSpec("email", "Email", alternate.email),
-                FieldSpec("voting_unit", "Voting unit", alternate.voting_unit),
+                FieldSpec(
+                    "voting_unit",
+                    "Voting unit",
+                    self._voting_unit_default(alternate.voting_unit),
+                    choices=VOTING_UNIT_CHOICES,
+                ),
                 FieldSpec("term_start", "Term start", str(alternate.term_start.date())),
                 FieldSpec("term_end", "Term end", str(alternate.term_end.date())),
                 FieldSpec("reason", "Correction reason", required=True),
@@ -583,6 +639,7 @@ class SenateLedgerTUI(App[None]):
     def _edit_alternate(self, alternate_id: UUID, data: FormResult) -> None:
         if not data:
             return
+        self._remember_voting_unit(data)
         self._apply(
             lambda: self._with_ledger(
                 lambda ledger: ledger.correct_alternate(

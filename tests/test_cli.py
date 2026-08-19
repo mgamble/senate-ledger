@@ -36,11 +36,11 @@ class SenateLedgerCliTestCase(TestCase):
             "--email",
             f"{name.lower()}@example.org",
             "--voting-unit",
-            "faculty",
+            "Medicine",
             "--member-type",
             "regular",
             "--position",
-            "senator",
+            "None",
             "--term-start",
             "2026-01-01",
             "--term-end",
@@ -74,6 +74,30 @@ class SenateLedgerCliTestCase(TestCase):
 
         self.assertIn(str(senator_id), output)
         self.assertIn("Ada", output)
+
+    def test_voting_unit_accepts_exact_department_value(self) -> None:
+        output = self.run_cli(
+            "senator",
+            "add",
+            "Ada",
+            "--email",
+            "ada@example.org",
+            "--voting-unit",
+            "Molecular Pharmacology",
+            "--member-type",
+            "regular",
+            "--position",
+            "None",
+            "--term-start",
+            "2026-01-01",
+            "--term-end",
+            "2026-12-31",
+        )
+
+        senator_id = UUID(output.strip())
+        with self.ledger() as ledger:
+            senator = ledger.repository.get(senator_id)
+            self.assertEqual(senator.voting_unit, "Molecular Pharmacology")
 
     def test_meeting_attendance_command_records_present_senators(self) -> None:
         self.add_senator()
